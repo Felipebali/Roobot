@@ -6,6 +6,7 @@ import makeWASocket, {
 
 import pino from 'pino'
 import fs from 'fs'
+import path from 'path'
 import chalk from 'chalk'
 import qrcode from 'qrcode-terminal'
 
@@ -19,22 +20,53 @@ const plugins = new Map()
 const pluginFolder = './plugins'
 
 // =====================
+// BUSCAR TODOS LOS PLUGINS
+// =====================
+
+function getPlugins(dir) {
+
+  let results = []
+  const list = fs.readdirSync(dir)
+
+  for (const file of list) {
+
+    const filePath = path.join(dir, file)
+    const stat = fs.statSync(filePath)
+
+    if (stat.isDirectory()) {
+
+      results = results.concat(getPlugins(filePath))
+
+    } else {
+
+      if (file.endsWith('.js')) {
+        results.push(filePath)
+      }
+
+    }
+
+  }
+
+  return results
+}
+
+// =====================
 // CARGAR PLUGINS
 // =====================
 
 async function loadPlugins() {
 
-  const files = fs.readdirSync(pluginFolder)
+  plugins.clear()
 
-  for (let file of files) {
+  const files = getPlugins(pluginFolder)
 
-    if (!file.endsWith('.js')) continue
+  for (const file of files) {
 
     try {
 
-      const plugin = await import(`./plugins/${file}?update=${Date.now()}`)
+      const plugin = await import(`${file}?update=${Date.now()}`)
 
-      plugins.set(file, plugin.default)
+      plugins.set(file, plugin.default || plugin)
 
       console.log(chalk.green(`✔ Plugin cargado → ${file}`))
 
@@ -46,6 +78,8 @@ async function loadPlugins() {
     }
 
   }
+
+  console.log(chalk.cyan(`📦 Total plugins cargados: ${plugins.size}`))
 
 }
 
@@ -77,12 +111,16 @@ async function startBot() {
   conn.ev.on('connection.update', ({ connection, lastDisconnect, qr }) => {
 
     if (qr) {
+
       console.log(chalk.yellow('\n📱 Escanea el QR:\n'))
       qrcode.generate(qr, { small: true })
+
     }
 
     if (connection === 'open') {
-      console.log(chalk.green(`🤖 ${global.botname} conectado`))
+
+      console.log(chalk.green(`🤖 ${global.botname || 'Roobot'} conectado`))
+
     }
 
     if (connection === 'close') {
@@ -90,10 +128,14 @@ async function startBot() {
       const reason = lastDisconnect?.error?.output?.statusCode
 
       if (reason !== DisconnectReason.loggedOut) {
+
         console.log(chalk.yellow('🔄 Reconectando...'))
         startBot()
+
       } else {
+
         console.log(chalk.red('❌ Sesión cerrada'))
+
       }
 
     }
@@ -116,32 +158,36 @@ async function startBot() {
       m.message.extendedTextMessage?.text ||
       ''
 
+    if (!msg) return
     if (!msg.startsWith(global.prefix)) return
 
     const args = msg.slice(global.prefix.length).trim().split(/ +/)
-    const command = args.shift().toLowerCase()
+    const command = args.shift()?.toLowerCase()
 
-    for (let plugin of plugins.values()) {
+    for (const plugin of plugins.values()) {
 
+      if (!plugin) continue
       if (!plugin.command) continue
 
-      if (plugin.command.includes(command)) {
+      const commands = Array.isArray(plugin.command)
+        ? plugin.command
+        : [plugin.command]
 
-        try {
+      if (!commands.includes(command)) continue
 
-          await plugin(m, {
-            conn,
-            text: args.join(' '),
-            command,
-            args
-          })
+      try {
 
-        } catch (err) {
+        await plugin(m, {
+          conn,
+          text: args.join(' '),
+          command,
+          args
+        })
 
-          console.log(chalk.red('❌ Error en plugin'))
-          console.log(err)
+      } catch (err) {
 
-        }
+        console.log(chalk.red('❌ Error ejecutando plugin'))
+        console.log(err)
 
       }
 
@@ -150,5 +196,9 @@ async function startBot() {
   })
 
 }
+
+// =====================
+// INICIAR
+// =====================
 
 startBot()
